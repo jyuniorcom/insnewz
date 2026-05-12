@@ -1,0 +1,31 @@
+{
+  "name": "insnews",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AI agent for Indian stock market news — OSS self-host + paid cloud SaaS",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "bun --filter @insnews/db generate",
+    "db:migrate": "bun --filter @insnews/db migrate",
+    "db:studio": "bun --filter @insnews/db studio"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@types/bun": "1.3.13",
+    "turbo": "2.9.12",
+    "typescript": "5.9.3"
+  },
+  "packageManager": "bun@1.3.11",
+  "engines": {
+    "bun": ">=1.3.0"
+  }
+}

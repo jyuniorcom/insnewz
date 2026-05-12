@@ -9,7 +9,7 @@
 
 ## 1. Overview
 
-**InsNews** is an AI agent that monitors Indian stock market news (Moneycontrol, Economic Times, LiveMint, Business Standard), exchange filings (BSE/NSE corporate announcements), regulatory updates (SEBI, RBI), and verified X/Twitter handles, then produces:
+**InsNews** is an AI agent that monitors Indian stock market news (Economic Times, LiveMint, Hindu BusinessLine, The Hindu Business, Google News India aggregate), exchange filings (BSE/NSE corporate announcements), and regulatory updates (SEBI, RBI), then produces:
 
 - **Filtered, sentiment-tagged news** (positive / negative / neutral) relevant to user-defined indices and watchlists.
 - **Impact analysis** — predicted direction (up/down/flat) and magnitude band for NIFTY 50, BankNifty, Sensex, and sectoral indices, with calibrated probability.
@@ -67,17 +67,22 @@ Two distributions share one codebase:
 
 | Class | Source | Endpoint | Cadence |
 |---|---|---|---|
-| Exchange filings | BSE Corporate Announcements | `https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w` (with `Origin`, `Referer` headers) | poll every 60s |
-| Exchange filings | NSE Corporate Announcements | `https://www.nseindia.com/api/corporate-announcements?index=equities` (cookie-primed session) | poll every 60s |
-| Regulator | SEBI press releases & circulars | `https://www.sebi.gov.in/sebirss.xml` | poll every 5 min |
-| Regulator | RBI press releases | `https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx` (HTML, no RSS) | poll every 10 min |
-| Newswire | Moneycontrol | `/rss/marketsnews.xml`, `/rss/iponews.xml`, `/rss/results.xml`, `/rss/business.xml`, `/rss/latestnews.xml` | poll every 5 min |
-| Newswire | Economic Times Markets | `economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms` and IPOs/earnings feeds | poll every 5 min |
-| Newswire | LiveMint | `/rss/markets`, `/rss/companies`, `/rss/money` | poll every 5 min |
-| Newswire | Business Standard | `/rss/markets-106.rss`, `/rss/ipo-110.rss`, `/rss/companies-101.rss` | poll every 5 min |
-| Social | X verified handles | X API filtered-stream / search-recent | continuous (legacy Basic plan) or poll every 30s (pay-per-use) |
+| Exchange filings | BSE Corporate Announcements (primary) | `https://www.bseindia.com/data/xml/announcements.xml` + `https://www.bseindia.com/data/xml/notices.xml` (open RSS, no cookies) | poll every 60s |
+| Exchange filings | BSE JSON API (attachment/metadata enrichment) | `https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w` (with `Origin`, `Referer` headers) | poll every 60s, on-demand for PDFs |
+| Exchange filings | NSE official RSS hub (primary) | `https://nsearchives.nseindia.com/content/RSS/*.xml` — 22 feeds incl. `Online_announcements.xml`, `Board_Meetings.xml`, `Insider_Trading.xml`, `Circulars.xml`, `Corporate_action.xml`, `Financial_Results.xml`, `Annual_Reports.xml`, `BRSR.xml`, `Voting_Results.xml`, `Shareholding_Pattern.xml` (cookie-free) | poll every 60s |
+| Exchange filings | NSE JSON API (fallback for attachment URL + ISIN) | `https://www.nseindia.com/api/corporate-announcements?index=equities` (cookie-primed session) | fallback only, used to enrich items where RSS lacks fields |
+| Regulator | SEBI press releases & circulars | `https://www.sebi.gov.in/sebirss.xml` (valid RSS, ttl=60m) | poll every 5 min |
+| Regulator | RBI press releases | `https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx` (HTML scrape via trafilatura — note: site's `Bs_viewRSS.aspx` is HTML, not real RSS) | poll every 10 min |
+| Newswire | Economic Times Markets | `economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms` + IPOs/earnings feeds (300-char summary, fresh sub-minute) | poll every 5 min |
+| Newswire | LiveMint | `/rss/markets`, `/rss/companies`, `/rss/money` (120-250 char summary, IP-friendly robots.txt) | poll every 5 min |
+| Newswire | Hindu BusinessLine | `/markets/feeder/default.rss`, `/markets/stock-markets/feeder/default.rss`, `/economy/feeder/default.rss`, `/companies/feeder/default.rss` (60 items/feed, fresh) | poll every 5 min |
+| Newswire | The Hindu Business | `/business/markets/feeder/default.rss`, `/business/feeder/default.rss` (60 items, mainstream IP-respectful publisher) | poll every 5 min |
+| Aggregator | Google News India RSS firehose | `news.google.com/rss/search?q=NSE+OR+BSE+OR+nifty+OR+sensex&hl=en-IN&gl=IN&ceid=IN:en` (~100 items, 452-789 char descriptions; aggregates 50+ Indian publishers) | poll every 5 min |
 
-**X handles whitelist (default v1):** `@NSEIndia, @BSEIndia, @SEBI_India, @RBI, @CNBCTV18News, @CNBCTV18Live, @ETMarkets, @EconomicTimes, @livemint, @moneycontrolcom, @NDTVProfitIndia, @ReutersIndia, @deepakshenoy, @MarketsMojo` (configurable per tenant).
+**Dropped from v1 (post-verification):**
+- **Moneycontrol (all 5 RSS URLs)** — `marketsnews.xml` Akamai bot-walled (503); other 4 frozen since Aug 2024; robots.txt explicitly bans `GPTBot`, `ChatGPT-User`, `CCBot`, `Google-Extended` — AI ingestion would violate ToS. Network18/Reliance owned.
+- **Business Standard (all 3 RSS URLs)** — HTTP 403 under any UA incl. their own `/robots.txt`; Akamai-enforced bot wall. Reconsider in v2 if licensed feed is purchased.
+- **X / Twitter (paid API)** — deferred to Phase 2 / v2. Replaced by self-hosted **RSSHub** (Docker, `TWITTER_AUTH_TOKEN` env var) covering `@NSEIndia, @BSEIndia, @SEBI_India, @RBI, @CNBCTV18News, @ETMarkets, @EconomicTimes, @livemint, @NDTVProfitIndia, @ReutersIndia, @deepakshenoy, @MarketsMojo` (configurable per tenant). Nitter effectively dead post-2024.
 
 **Ingestion contract:**
 - Each fetched item normalised to `RawItem { id, source, source_url, title, body, published_at, fetched_at, raw_payload }`.
@@ -87,8 +92,11 @@ Two distributions share one codebase:
 
 **Operational guardrails:**
 - Cap polling to 1 req/s per exchange domain.
-- Real browser User-Agent for sites that block bots (Business Standard).
-- NSE session-cookie helper (one warmup GET to `nseindia.com` per worker boot, refresh every 30 min).
+- Real browser User-Agent for all sources.
+- NSE session-cookie helper (one warmup GET to `nseindia.com` per worker boot, refresh every 30 min) — only needed for the JSON fallback path; primary RSS hub at `nsearchives.nseindia.com` is cookie-free.
+- Use **lenient RSS parser** (e.g. `feedparser`-style) — several Indian publisher feeds emit malformed XML.
+- Article body extraction (when RSS gives link only): **`trafilatura`** (F1 ≈ 0.958, fastest; beats `newspaper4k` and `goose3`).
+- NSE/BSE data clients (price context + historical): **`jugaad-data`** (active maintenance Dec 2025, built-in cookie cache) + **`nsepython`** for option-chain/derivatives.
 
 ### 5.2 Filter agent (cost-optimised)
 
@@ -218,6 +226,10 @@ v3: WhatsApp Business API, mobile push.
 | Email | **Resend** | Cheapest reliable transactional in India region. |
 | Instant push | **Telegram bot** + Email | Free, sub-second, browser-absent users. |
 | In-app realtime | **Redis pub/sub → SSE** | No separate WS server. In-app feed only; Telegram primary async channel. |
+| RSS parsing | **`feedparser`-style lenient parser** (TS port or Python sidecar) | Tolerates malformed XML emitted by FE / CNBC / Outlook feeds. |
+| Article body extraction | **`trafilatura`** (Python sidecar) | F1 ≈ 0.958 in independent benchmarks, beats `newspaper4k` / `goose3`; 4.8× faster than `news-please`. |
+| Twitter/X bridge (Phase 2) | **Self-hosted RSSHub** Docker w/ `TWITTER_AUTH_TOKEN` | Defers paid X API to v2; Nitter dead. |
+| NSE/BSE Python clients (price context, derivatives) | **`jugaad-data`** + **`nsepython`** | Active maintenance Dec 2025; built-in cookie cache. |
 | Storage (uploads) | **Tigris / Cloudflare R2** (cloud) / **MinIO** (OSS) | S3-compat, zero/low egress. |
 | Hosting (cloud) | **Railway (Singapore, Mumbai when GA)** for API + worker + LiteLLM + managed Postgres + Redis, **Vercel** for Next.js | Single-vendor backend, managed PG+Redis built-in, internal networking for sidecars. |
 | Hosting (OSS) | Single `docker compose` | Postgres + Redis + app (api+worker+web) + LiteLLM in four containers. |
@@ -472,13 +484,17 @@ DIGEST_TIMES=09:00,16:00
 
 ### 9.4 Newswire ToS
 
-- TIL (ET) and HT Media (Mint) terms forbid scraping; **only consume their public RSS feeds**, store summaries + links, never republish full articles.
+- Approved publishers (post-verification May 2026): **Economic Times** (TIL), **LiveMint** (HT Media), **Hindu BusinessLine** + **The Hindu Business** (The Hindu Group), **Google News India** aggregator.
+- TIL (ET) and HT Media (Mint) terms forbid scraping; **only consume their public RSS feeds**, store summaries + links, never republish full articles. AI-summarize the linked article body under fair-dealing for indexing; surface our summary + link, never the source body.
+- Hindu Group RSS is the friendliest IP posture of the four — full RSS in robots.txt allow-list.
 - Polite poll cadence (≥ 5 min/feed), respect 304s, sane User-Agent.
+- **Excluded publishers (v1):** Moneycontrol (robots.txt bans `GPTBot`/`CCBot`/`Google-Extended` — AI ingestion = ToS violation; Network18/Reliance enforcement risk); Business Standard (Akamai bot-wall returns 403 incl. on robots.txt — clear "no" signal).
 
 ### 9.5 X / Twitter
 
-- Stay within rate limits of the chosen tier. Pay-per-use cap: 2M post reads/month.
-- Cache and dedupe aggressively. ~15 followed handles fits within ₹3–5k/mo on pay-per-use for moderate v1 traffic.
+- **Deferred to Phase 2.** Direct paid X API ($100+/mo Basic, 2M cap on pay-per-use) is held back until cloud revenue justifies.
+- Phase 2 plan: self-host **RSSHub** Docker container with `TWITTER_AUTH_TOKEN` (user-supplied auth cookie) on a small VPS. Covers verified handles via RSS bridge, no API spend. Nitter alternatives are effectively dead post-2024.
+- If Phase 2 user demand justifies it, re-evaluate paid X tier for SLA and higher throughput.
 
 ## 10. License
 
@@ -492,7 +508,7 @@ DIGEST_TIMES=09:00,16:00
 - Turborepo + Bun workspaces scaffold, CI, Postgres + Redis docker compose, Hono hello-world, Next.js dashboard scaffold, BetterAuth + Drizzle wiring, LiteLLM proxy container, Inngest setup.
 
 ### Phase 1 — OSS MVP (Weeks 3–6)
-- Source ingestion (5 RSS feeds + SEBI + BSE/NSE).
+- Source ingestion: NSE 22 official RSS feeds (cookie-free) + BSE `announcements.xml`/`notices.xml` + BSE JSON enrichment + SEBI RSS + RBI HTML scrape + ET markets RSS + LiveMint (3 feeds) + Hindu BusinessLine (4 feeds) + The Hindu Business (2 feeds) + Google News India RSS firehose.
 - Filter agent (Haiku) with prompt-cached system prompt, structured output via tool-use.
 - Analyzer agent (Sonnet) with NIFTY/BankNifty/Sensex/sectoral support.
 - BullMQ worker pulls `raw_item` events → filter → severity routing.
@@ -514,7 +530,7 @@ DIGEST_TIMES=09:00,16:00
 ### Phase 3 — RAG + Backtest (Weeks 11–13)
 - Upload UI, embedding pipeline, pgvector retrieval into analyzer.
 - Predictions table, daily evaluation job, calibration dashboard.
-- X / Twitter ingestion (verified handles).
+- X / Twitter ingestion via **self-hosted RSSHub** Docker (user-supplied `TWITTER_AUTH_TOKEN`); paid X API deferred to v2.
 - Source health admin dashboard.
 
 ### Phase 4 — Polish & GA (Weeks 14–16)
@@ -529,6 +545,9 @@ DIGEST_TIMES=09:00,16:00
 - Custom agents marketplace (community-shared filter/analyzer prompts).
 - Paid NSE Data licence.
 - Backtest replay UI ("show me what you would have said on 2023-03-22").
+- Paid X / Twitter API (Basic tier) if RSSHub bridge proves insufficient.
+- Paid news APIs cross-check / fallback: **Marketaux** (ticker-tagged sentiment), **GNews**, **NewsData.io** — free tiers evaluated for resilience.
+- Reconsider **Business Standard** if licensed feed becomes available.
 
 ## 12. Success Metrics
 
@@ -552,6 +571,8 @@ DIGEST_TIMES=09:00,16:00
 | LLM cost runaway (Sonnet on every news item) | High | Haiku gate + severity threshold + prompt caching + per-tenant budget. |
 | X API pricing change blocks ingestion | Medium | RSS-first; X is supplemental. Build for graceful degradation. |
 | Source HTML / API breaks (NSE redesign) | Medium | Health dashboard + alerts to ops + fallback to alternate source where redundant. |
+| Akamai bot-walls expand to currently-allowed publishers (e.g., LiveMint, ET) | Medium | Already lost Moneycontrol + Business Standard to bot walls. Mitigate via Google News India RSS firehose (50+ publishers), Hindu Group as IP-friendly anchor, lenient User-Agent rotation, evaluate paid news APIs (Marketaux/GNews) as v2 fallback. |
+| Publisher robots.txt adds AI-bot ban mid-flight (Moneycontrol precedent) | Medium | Audit robots.txt quarterly per source; drop publishers that ban `GPTBot`/`CCBot`/`Google-Extended` to avoid ToS escalation. |
 | Razorpay webhook drops | Medium | Nightly reconciliation job. |
 | Self-hosters misuse for stock tipping at scale | Medium | OSS LICENSE has anti-abuse clause + clear docs + no stock-call feature in v1. |
 | Prediction accuracy worse than coin flip → reputation hit | Medium | Surface calibration honestly; underclaim probability; backtest publicly. |
@@ -560,10 +581,9 @@ DIGEST_TIMES=09:00,16:00
 
 1. Should self-hosters get any default model out of the box (e.g., Ollama llama3.1:8b) so they can demo without keys, or hard-require BYO-keys at first run?
 2. Do we charge for the OSS-edition on managed hosting (i.e., a "managed self-host" tier between Free Cloud and Pro Cloud)?
-3. Telegram bot in v1 vs Phase 4? Telegram has zero infra cost and high India usage — could move forward to Phase 1.
-4. Backtest evaluation source — yfinance is free but lagging; jugaad-data is more current but ToS-grey. Pick one or fall through.
-5. Do we need a "research mode" that skips disclaimers for internal/admin users? (Probably no — keep one rendering path.)
-6. Conflict-of-interest registry — manual disclosure doc, or programmatic broker-account integration in v2?
+3. Backtest evaluation source — yfinance is free but lagging; jugaad-data is more current but ToS-grey. Pick one or fall through.
+4. Do we need a "research mode" that skips disclaimers for internal/admin users? (Probably no — keep one rendering path.)
+5. Conflict-of-interest registry — manual disclosure doc, or programmatic broker-account integration in v2?
 
 ---
 

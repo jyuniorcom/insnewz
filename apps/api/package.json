@@ -1,0 +1,26 @@
+{
+  "name": "@insnews/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch run src/index.ts",
+    "start": "bun run src/index.ts",
+    "build": "bun build src/index.ts --target=bun --outdir=dist",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@insnews/auth": "workspace:*",
+    "@insnews/core": "workspace:*",
+    "@insnews/db": "workspace:*",
+    "@insnews/llm": "workspace:*",
+    "drizzle-orm": "0.45.2",
+    "hono": "4.12.18",
+    "ioredis": "5.10.1",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.13",
+    "typescript": "5.9.3"
+  }
+}

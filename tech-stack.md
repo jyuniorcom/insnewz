@@ -77,7 +77,7 @@ Browser rarely open → async push primary. Drop Supabase Realtime entirely.
 | 1 routine | Email digest at user time | — | scheduled |
 | 0 | drop (audit row) | — | — |
 
-**Telegram moved to Phase 1** (PRD had Phase 4). Free, India-heavy usage, sub-second push, bot DMs trivial. Replaces WebSocket as primary instant channel.
+**Telegram is Phase 1** (original PRD draft put it at Phase 4 — moved earlier and PRD re-synced). Free, India-heavy usage, sub-second push, bot DMs trivial. Replaces WebSocket as primary instant channel.
 
 WhatsApp Business API — Phase 3.
 
@@ -237,9 +237,11 @@ Edition gate: `EDITION=community|cloud` env. Community build skips `/packages/bi
 
 ---
 
-## 11. Deviations from PRD
+## 11. Decision Log
 
-| PRD pick | Replaced with | Reason |
+PRD §6.1 originally proposed a different stack; both docs have since been re-synced. Kept here for historical context.
+
+| Original PRD draft | Final pick | Reason |
 |---|---|---|
 | FastAPI (Python) | Hono + Bun | Single language, faster cold start, lighter OSS |
 | Celery + Redis (OSS) | BullMQ + Redis | TS-native, no Python in app code |
@@ -247,7 +249,7 @@ Edition gate: `EDITION=community|cloud` env. Community build skips `/packages/bi
 | Supabase Realtime | Redis pub/sub + SSE | OSS parity, fewer deps, async channels primary anyway |
 | Supabase DB | Railway Postgres / Neon Mumbai | Cheaper, branching, fits Railway primary host |
 | Supabase Storage | Tigris / R2 / MinIO | Cheaper, decoupled, S3-compat |
-| Fly.io `bom` | **Railway** | Simpler deploy, managed PG+Redis built-in |
+| Fly.io `bom` | Railway | Simpler deploy, managed PG+Redis built-in |
 | Telegram Phase 4 | Telegram Phase 1 | Primary async push channel |
 | 5 OSS containers | 4 OSS containers | Next.js standalone inside `app` container |
 

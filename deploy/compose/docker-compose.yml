@@ -1,0 +1,107 @@
+# Phase 0 dev/self-host stack. Phase 1 ship consolidates api+worker+web into a
+# single `app` container per tech-stack §6.3 + adds LiteLLM sidecar.
+#
+# Usage:
+#   cp ../../.env.example ../../.env   # then fill MASTER_KEY, BETTER_AUTH_SECRET, ANTHROPIC_API_KEY
+#   docker compose --env-file ../../.env up -d
+#   docker compose exec api bun --filter @insnews/db migrate
+#   curl http://localhost:8080/health
+
+name: insnews
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: insnews
+      POSTGRES_PASSWORD: insnews
+      POSTGRES_DB: insnews
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - '5432:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U insnews -d insnews']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.bun
+      args:
+        APP: api
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    environment:
+      EDITION: ${EDITION:-community}
+      NODE_ENV: production
+      PORT: 8080
+      DATABASE_URL: postgres://insnews:insnews@postgres:5432/insnews
+      REDIS_URL: redis://redis:6379
+      MASTER_KEY: ${MASTER_KEY}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+    ports:
+      - '8080:8080'
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.bun
+      args:
+        APP: worker
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    environment:
+      EDITION: ${EDITION:-community}
+      NODE_ENV: production
+      DATABASE_URL: postgres://insnews:insnews@postgres:5432/insnews
+      REDIS_URL: redis://redis:6379
+      MASTER_KEY: ${MASTER_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_BETTER_AUTH_URL: http://localhost:8080/api/v1/auth
+    ports:
+      - '3000:3000'
+
+  # Phase 1 add:
+  # litellm:
+  #   image: ghcr.io/berriai/litellm:main-latest
+  #   restart: unless-stopped
+  #   environment:
+  #     LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+  #     DATABASE_URL: postgres://insnews:insnews@postgres:5432/litellm
+  #   ports: ['4000:4000']
+  #   depends_on:
+  #     postgres: { condition: service_healthy }
+
+volumes:
+  pgdata:
