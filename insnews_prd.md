@@ -2,7 +2,7 @@
 
 **Status:** Draft v0.1
 **Owner:** Aman Kumar (aman@jyunior.com)
-**Last updated:** 2026-05-07
+**Last updated:** 2026-05-12
 **Distribution model:** Open-source self-host + paid cloud SaaS
 
 ---
@@ -35,8 +35,8 @@ Two distributions share one codebase:
 - Trade execution / brokerage integration (no order routing).
 - Personalised buy/sell calls on individual stocks (SEBI registration risk — see §12).
 - Intraday tick-level alerts (we do news-driven alerts, not price-driven).
-- Mobile native apps (web responsive + email is enough for v1).
-- WhatsApp and Telegram channels (v2).
+- Mobile native apps (web responsive + email + Telegram is enough for v1).
+- WhatsApp Business API (v3 — pending business verification + per-msg cost).
 
 ## 3. Personas
 
@@ -52,7 +52,7 @@ Two distributions share one codebase:
 1. As a trader, I open the dashboard and see today's relevant news, each tagged with sentiment, severity (0–3), and an index-impact prediction.
 2. As a user, I set my watchlist (e.g., NIFTY 50 + BankNifty + RELIANCE.NS, HDFCBANK.NS) and a free-text instruction ("emphasise oil prices, RBI rate signals, US Fed spillover"), and the filter agent obeys it.
 3. As a user, I choose 2 daily digest times (e.g., 9:00 IST pre-open, 16:00 IST post-close); I receive an email summary at each.
-4. As a user, when severity ≥ 2 (high-impact event), I receive an instant alert via email + in-dashboard websocket toast.
+4. As a user, when severity ≥ 2 (high-impact event), I receive an instant alert via Telegram + email, plus an in-dashboard SSE toast if a tab is open.
 5. As a self-hoster, I `docker compose up`, paste my Anthropic key in `.env`, and the agent starts polling within 60 seconds.
 6. As a cloud user, I sign up with Google, pick a plan (Free / Pro INR or USD), pay via UPI AutoPay or card, and receive a GST-compliant invoice.
 7. As a user, I view a calibration page showing "of predictions tagged 70% probability up, X% actually closed up" — for trust.
@@ -173,13 +173,13 @@ Two distributions share one codebase:
    → severity == 1: insert into digest_queue(user_id, scheduled_for)
    → severity == 0: drop (audit row)
 [Analyzer step] (on realtime_alert) Sonnet/Opus + RAG
-   → fan-out: websocket push (Supabase Realtime channel per user)
-              + transactional email (Resend)
+   → fan-out: Telegram bot push + transactional email (Resend)
+              + Redis pub/sub → SSE to open dashboard tabs
 [Cron @user_digest_hour] drain digest_queue → render template → email
 ```
 
-Channels v1: **web dashboard (in-app toast + feed)** and **email digest (Resend)**.
-v2: Telegram bot, WhatsApp Business API, mobile push.
+Channels v1: **Telegram bot DM (primary instant push)**, **email (instant + digest, Resend)**, **in-app feed + SSE toast**.
+v3: WhatsApp Business API, mobile push.
 
 ### 5.6 RAG (custom index)
 
@@ -202,76 +202,113 @@ v2: Telegram bot, WhatsApp Business API, mobile push.
 
 | Layer | Choice | Rationale |
 |---|---|---|
-| Backend API | **FastAPI (Python 3.12)** | Async-native, Pydantic doubles as LLM tool schema, auto OpenAPI → TS client. |
+| Runtime | **Bun 1.x** | Fastest TS runtime, native TS, built-in bundler/test. |
+| Backend API | **Hono on Bun** | Edge-ready, smallest deps, ~150k req/s. Single language with frontend. |
 | Frontend | **Next.js 15 (App Router) + shadcn/ui + Tailwind** | Server components for dashboard, edge for marketing. |
-| Background jobs (cloud) | **Inngest** | Durable steps, fan-out, cron, retries — needed for multi-step LLM with failure recovery. |
-| Background jobs (OSS) | **Celery + Redis** | No managed-cloud dep for self-hosters. Same `Job` interface. |
-| DB | **Postgres 16** | Single source of truth. |
-| Vector | **pgvector + pgvectorscale** | Same Postgres, RLS for tenant isolation. |
-| Cache / queue broker | **Redis** | Celery, rate-limit token buckets, source ETag cache. |
-| Auth (cloud) | **Clerk** | Org/billing primitives, SSO, MFA, India support. |
-| Auth (OSS) | **Supabase Auth** (or self-rolled Authlib) | Free, no external dep. |
-| LLM gateway | **LiteLLM** | BYO-keys per tenant, virtual keys, per-key budgets, provider-agnostic. |
+| ORM | **Drizzle** | Type-safe, SQL-first, fast cold-start, edge-compatible. |
+| Validation | **Zod** | Boundary validation + LLM tool schema via `zod-to-json-schema`. |
+| Background jobs (cloud) | **Inngest TS SDK** | Durable steps, fan-out, cron, retries — multi-step LLM with failure recovery. |
+| Background jobs (OSS) | **BullMQ + Redis** | TS-native, no Python dep. Same `Job` interface as Inngest. |
+| DB | **Postgres 16** | Single source of truth. RLS for tenant isolation. |
+| Vector | **pgvector + pgvectorscale** | Same Postgres, RLS-scoped. |
+| Cache / queue broker | **Redis 7** | BullMQ broker, rate-limit token buckets, source ETag cache, pub/sub. |
+| Auth (both editions) | **BetterAuth** + Drizzle adapter | Unified codepath, orgs, seats, MFA, OAuth, self-hostable, no vendor lock. |
+| LLM gateway | **LiteLLM proxy** (Python sidecar container) | BYO-keys per tenant, virtual keys, per-key budgets, provider-agnostic. |
+| Anthropic direct | `@anthropic-ai/sdk` | Prompt-cache + tool-use bypass LiteLLM where deeper SDK features needed. |
 | Email | **Resend** | Cheapest reliable transactional in India region. |
-| Realtime | **Supabase Realtime** (channels) | No separate WS server, free fan-out. |
-| Storage (uploads) | **Supabase Storage** (cloud) / local FS (OSS) | |
-| Hosting (cloud) | **Fly.io `bom` (Mumbai)** for API+workers, **Supabase Mumbai** for DB, **Vercel** for Next.js | Sub-20ms to Indian users. |
-| Hosting (OSS) | Single `docker compose` | Postgres + Redis + API + worker + web in five containers. |
+| Instant push | **Telegram bot** + Email | Free, sub-second, browser-absent users. |
+| In-app realtime | **Redis pub/sub → SSE** | No separate WS server. In-app feed only; Telegram primary async channel. |
+| Storage (uploads) | **Tigris / Cloudflare R2** (cloud) / **MinIO** (OSS) | S3-compat, zero/low egress. |
+| Hosting (cloud) | **Railway (Singapore, Mumbai when GA)** for API + worker + LiteLLM + managed Postgres + Redis, **Vercel** for Next.js | Single-vendor backend, managed PG+Redis built-in, internal networking for sidecars. |
+| Hosting (OSS) | Single `docker compose` | Postgres + Redis + app (api+worker+web) + LiteLLM in four containers. |
 
 ### 6.2 Repo layout (monorepo)
 
 ```
-/apps/api          FastAPI — same code, both editions
-/apps/web          Next.js dashboard
-/apps/worker       Inngest fns (cloud) / Celery tasks (OSS)
-/packages/core     pipeline, agents, RAG, ingestion adapters (Apache 2.0)
-/packages/billing  Razorpay + Stripe (Elastic License v2 — cloud-only)
-/packages/sso      enterprise SSO (Elastic License v2 — cloud-only)
+/apps/web          Next.js 15 (App Router, RSC)
+/apps/api          Hono + Bun — same code, both editions
+/apps/worker       Inngest fns (cloud) | BullMQ tasks (OSS) — shared core via Job interface
+/packages/core     ingestion adapters, agents, RAG  (Apache 2.0)
+/packages/billing  Razorpay + Stripe                (Elastic License v2 — cloud-only)
+/packages/sso      SAML / OIDC                      (Elastic License v2 — cloud-only)
+/packages/db       Drizzle schema + migrations
+/packages/auth     BetterAuth config
+/packages/crypto   envelope encryption helpers
+/packages/llm      LiteLLM client + Anthropic SDK wrapper
 /deploy/compose    docker-compose.yml + .env.example for self-host
-/deploy/fly        Fly.io configs for cloud
+/deploy/railway    railway.json + service configs for cloud
 /docs              user-facing setup docs
 ```
 
-Edition gate: `EDITION=community|cloud` env var. `community` skips loading `/packages/billing` and `/packages/sso`.
+Edition gate: `EDITION=community|cloud` env var. Community build tree-shakes `/packages/billing` and `/packages/sso`.
 
 ### 6.3 Hybrid realtime + scheduled flow (concrete)
 
-```python
-# apps/worker/inngest/poll_sources.py
-@inngest_fn(trigger=cron("*/30 * * * * *"))   # every 30s
-def poll_sources(ctx):
-    for source in active_sources():
-        items = ctx.step.run(f"fetch:{source.id}", lambda: fetch(source))
-        for item in items:
-            if dedupe.seen(item): continue
-            ctx.step.send_event("raw_item", {"item_id": store(item).id})
+```ts
+// apps/worker/src/fns/poll-sources.ts
+export const pollSources = inngest.createFunction(
+  { id: "poll-sources" },
+  { cron: "*/30 * * * * *" },                   // every 30s
+  async ({ step }) => {
+    for (const source of await activeSources()) {
+      const items = await step.run(`fetch:${source.id}`, () => fetch(source));
+      for (const item of items) {
+        if (await dedupe.seen(item)) continue;
+        const { id } = await store(item);
+        await step.sendEvent("raw_item", { name: "raw_item", data: { itemId: id } });
+      }
+    }
+  },
+);
 
-@inngest_fn(trigger=event("raw_item"))
-def filter_and_route(ctx, event):
-    item = load_item(event["item_id"])
-    tenant = item.tenant
-    result = ctx.step.run("filter", lambda: haiku_filter(item, tenant.config))
-    if result.severity >= 2:
-        ctx.step.send_event("realtime_alert", {"item_id": item.id, "filter": result})
-    elif result.severity == 1:
-        digest_queue.insert(tenant_id=tenant.id, item_id=item.id,
-                            scheduled_for=next_digest_slot(tenant))
+export const filterAndRoute = inngest.createFunction(
+  { id: "filter-and-route" },
+  { event: "raw_item" },
+  async ({ event, step }) => {
+    const item = await loadItem(event.data.itemId);
+    const tenant = item.tenant;
+    const result = await step.run("filter", () => haikuFilter(item, tenant.config));
+    if (result.severity >= 2) {
+      await step.sendEvent("realtime_alert", {
+        name: "realtime_alert", data: { itemId: item.id, filter: result },
+      });
+    } else if (result.severity === 1) {
+      await digestQueue.insert({
+        tenantId: tenant.id, itemId: item.id, scheduledFor: nextDigestSlot(tenant),
+      });
+    }
+  },
+);
 
-@inngest_fn(trigger=event("realtime_alert"))
-def analyze_and_push(ctx, event):
-    analysis = ctx.step.run("analyze", lambda: sonnet_analyze(event))
-    ctx.step.run("ws_push", lambda: realtime.publish(analysis))
-    ctx.step.run("email_push", lambda: resend.send(analysis))
-    store_predictions(analysis.predictions)
+export const analyzeAndPush = inngest.createFunction(
+  { id: "analyze-and-push" },
+  { event: "realtime_alert" },
+  async ({ event, step }) => {
+    const analysis = await step.run("analyze", () => sonnetAnalyze(event.data));
+    await Promise.all([
+      step.run("telegram_push", () => telegram.send(analysis)),
+      step.run("email_push",    () => resend.send(analysis)),
+      step.run("sse_publish",   () => redis.publish(`tenant:${analysis.tenantId}`, analysis)),
+    ]);
+    await storePredictions(analysis.predictions);
+  },
+);
 
-@inngest_fn(trigger=cron("0 0,3,9,12 * * *"))  # IST 09:00, 12:00, 16:30, 21:00 etc
-def send_digests(ctx):
-    for tenant in tenants_with_digest_due():
-        items = digest_queue.drain(tenant.id)
-        if not items: continue
-        body = ctx.step.run("render", lambda: render_digest(items))
-        ctx.step.run("send", lambda: resend.send(body))
+export const sendDigests = inngest.createFunction(
+  { id: "send-digests" },
+  { cron: "TZ=Asia/Kolkata 0 9,12,16,21 * * *" },
+  async ({ step }) => {
+    for (const tenant of await tenantsWithDigestDue()) {
+      const items = await digestQueue.drain(tenant.id);
+      if (!items.length) continue;
+      const body = await step.run("render", () => renderDigest(items));
+      await step.run("send", () => resend.send(body));
+    }
+  },
+);
 ```
+
+OSS edition swaps Inngest for BullMQ behind the same `Job` interface — handler bodies are unchanged.
 
 ### 6.4 Data model (key tables)
 
@@ -306,7 +343,8 @@ RLS policies on every tenant-scoped table: `USING (tenant_id = current_setting('
 ### 6.5 API surface (high-level)
 
 ```
-POST  /api/v1/auth/*                      (Clerk webhooks)
+ALL   /api/v1/auth/*                      (BetterAuth handler — sign-in, OAuth, MFA, orgs)
+POST  /api/v1/webhooks/telegram           (Telegram bot updates, HMAC-verified)
 GET   /api/v1/feed?since=...&severity_min=...
 GET   /api/v1/items/{id}                  full item + filter + analysis
 GET   /api/v1/predictions?instrument=...
@@ -318,7 +356,7 @@ GET   /api/v1/sources/health
 POST  /api/v1/billing/checkout            returns Razorpay or Stripe URL
 POST  /api/v1/billing/webhook/razorpay
 POST  /api/v1/billing/webhook/stripe
-WS    /api/v1/realtime                    Supabase Realtime channel
+GET   /api/v1/realtime/stream             Server-Sent Events, tenant-scoped via auth cookie
 ```
 
 ## 7. Cloud SaaS specifics
@@ -334,7 +372,7 @@ WS    /api/v1/realtime                    Supabase Realtime channel
 
 ### 7.2 Billing routing
 
-- At first paid checkout, detect region: Clerk `country` from IP + currency selector on pricing page.
+- At first paid checkout, detect region: Cloudflare / Vercel `request.geo.country` + currency selector on pricing page.
 - Persist `billing_provider` enum on `tenants` (`razorpay | stripe`). Never migrate between providers — locked at first checkout.
 - **Razorpay path:** Subscriptions API (`plan_id` + `subscription_id`), UPI AutoPay primary (₹15k limit OK for ≤ Team tier), eMandate fallback. RBI 24h pre-debit auto-handled by Razorpay; we react to `subscription.charged` webhook to extend access.
 - **Stripe path:** Stripe Billing + Stripe Tax + Customer Portal for self-serve up/downgrade.
@@ -349,9 +387,10 @@ WS    /api/v1/realtime                    Supabase Realtime channel
 
 ### 7.4 Auth & multi-tenancy
 
-- Clerk org = `tenants` row 1:1. Org admin can invite seats up to plan limit.
-- All API routes derive `tenant_id` from Clerk JWT; FastAPI dep `set_local('app.tenant_id', tenant_id)` activates RLS for that connection.
-- BYO-key storage: AES-256-GCM with KMS-managed master key (Fly secrets / AWS KMS); per-tenant DEK.
+- **BetterAuth** (both editions) provides email/password, OAuth (Google), MFA, organizations, and seats. Drizzle adapter writes to the same Postgres. SAML/OIDC via `/packages/sso` on cloud Enterprise tier.
+- BetterAuth org = `tenants` row 1:1. Org admin can invite seats up to plan limit.
+- Hono middleware derives `tenant_id` from the BetterAuth session, then executes `SET LOCAL app.tenant_id = $1` inside the request transaction to activate RLS for that connection.
+- BYO-key storage: AES-256-GCM envelope encryption. KEK from Railway env var `MASTER_KEY` (default) or AWS KMS (Enterprise); per-tenant DEK stored encrypted in `tenant_keys`. See tech-stack §5.
 
 ## 8. OSS / self-host specifics
 
@@ -450,24 +489,26 @@ DIGEST_TIMES=09:00,16:00
 ## 11. Roadmap & Phasing
 
 ### Phase 0 — Foundation (Weeks 1–2)
-- Repo skeleton, CI, Postgres + Redis docker compose, FastAPI hello-world, Next.js dashboard scaffold, Clerk integration, LiteLLM gateway, Inngest setup.
+- Turborepo + Bun workspaces scaffold, CI, Postgres + Redis docker compose, Hono hello-world, Next.js dashboard scaffold, BetterAuth + Drizzle wiring, LiteLLM proxy container, Inngest setup.
 
 ### Phase 1 — OSS MVP (Weeks 3–6)
 - Source ingestion (5 RSS feeds + SEBI + BSE/NSE).
-- Filter agent with prompt-cached system prompt, structured output via tool-use.
-- Analyzer agent with NIFTY/BankNifty/Sensex/sectoral support.
-- Web feed UI, filters, basic config form.
-- Email digest via Resend.
-- `docker compose up` flow, README, getting-started doc.
+- Filter agent (Haiku) with prompt-cached system prompt, structured output via tool-use.
+- Analyzer agent (Sonnet) with NIFTY/BankNifty/Sensex/sectoral support.
+- BullMQ worker pulls `raw_item` events → filter → severity routing.
+- Web feed UI, filters, basic config form, SSE in-app toast.
+- Email digest via Resend + **Telegram bot push** (primary instant channel).
+- `docker compose up` flow (4 containers), README, getting-started doc.
 - **Ship as v0.1 OSS release.**
 
 ### Phase 2 — Cloud SaaS MVP (Weeks 7–10)
-- Multi-tenant hardening (RLS, tenant-scoped routes).
-- Clerk auth + orgs + seats.
+- Multi-tenant hardening (RLS, tenant-scoped routes via Hono middleware).
+- BetterAuth orgs + seats + MFA + Google OAuth.
 - Razorpay subscriptions + Stripe billing + GST invoicing.
-- Realtime websocket alerts (Supabase Realtime).
-- BYO-keys storage (encrypted).
+- Inngest worker swap-in via shared `Job` interface.
+- BYO-keys storage (envelope-encrypted).
 - Pricing page, checkout flow, billing portal.
+- Railway services + env wiring + first cloud deploy.
 - **Soft launch cloud beta to waitlist.**
 
 ### Phase 3 — RAG + Backtest (Weeks 11–13)
@@ -478,8 +519,8 @@ DIGEST_TIMES=09:00,16:00
 
 ### Phase 4 — Polish & GA (Weeks 14–16)
 - Legal review, finalised disclaimer rendering, conflicts registry.
-- Telegram bot (low-effort high-value channel).
-- Onboarding tour, sample watchlists, marketing site.
+- SAML / OIDC (`/packages/sso`) for Enterprise tier.
+- Onboarding tour, sample watchlists, marketing site, public calibration page.
 - Public launch + Product Hunt + r/IndiaInvestments / r/IndianStreetBets posts.
 
 ### v2 candidates

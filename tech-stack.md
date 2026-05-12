@@ -2,7 +2,7 @@
 
 **Status:** Draft v0.1
 **Owner:** Aman Kumar (aman@jyunior.com)
-**Last updated:** 2026-05-07
+**Last updated:** 2026-05-12
 **Companion to:** `insnews_prd.md`
 
 ---
